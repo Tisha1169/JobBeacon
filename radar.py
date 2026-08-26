@@ -276,46 +276,83 @@ def format_alert(job, match, detected_at):
     stage     = match.get("stage", 1)
     reason    = match.get("reason", "")
     missing   = match.get("missing_requirements") or []
+    role_cat  = match.get("role_category", "")
     auth_flag = match.get("work_auth_flag", "none")
 
+    # Header line
     if priority == "URGENT":
-        header = "🔥🔥 JOBBEACON — URGENT MATCH"
+        header = "🔥🔥 NEW JOB — URGENT MATCH"
     elif priority == "HIGH":
-        header = "🔥 JOBBEACON — HIGH MATCH"
+        header = "🔥 NEW JOB — HIGH MATCH"
     else:
-        header = "👀 JOBBEACON — REVIEW"
+        header = "👀 NEW JOB — REVIEW"
 
+    # Score / AI label
     score_label = f"{score}/100 (Gemini AI)" if stage == 2 else f"{score}/100 (keyword filter)"
 
-    posted_raw = job.get("created_at") or job.get("posted_date") or ""
-    posted_str = _age_str(posted_raw) if posted_raw else (job.get("posted_date_relative") or "unknown")
-    detected_str = _age_str(detected_at)
+    # Detected timestamp
+    detected_display = detected_at[:19].replace("T", " ") + " UTC"
 
-    # Reason → 2 concise bullets
-    why_parts = [s.strip() for s in re.split(r"[.\n]", reason) if s.strip()][:2]
-    why = " | ".join(why_parts) if why_parts else reason[:120]
+    # Posted: prefer ISO date string; fall back to relative
+    posted_raw = job.get("posted_date", "") or ""
+    if not posted_raw and job.get("created_at"):
+        posted_raw = job["created_at"][:10]
+    posted_display = posted_raw[:10] if posted_raw else (job.get("posted_date_relative") or "unknown")
 
-    auth_note = ""
-    if auth_flag == "sponsorship_needed":
-        auth_note = "  ⚠️ Verify work auth"
-    elif auth_flag == "check_required":
-        auth_note = "  🔎 Check visa eligibility"
+    # Latency line
+    created_ts = job.get("created_at", "")
+    if created_ts:
+        try:
+            created  = datetime.datetime.fromisoformat(created_ts.replace("Z", "+00:00"))
+            detected = datetime.datetime.fromisoformat(detected_at)
+            lag_secs = int((detected - created).total_seconds())
+            if lag_secs < 3600:
+                latency_display = f"{lag_secs // 60} min {lag_secs % 60}s from posting to detection"
+            else:
+                latency_display = f"{lag_secs // 3600}h {(lag_secs % 3600) // 60}m from posting to detection"
+        except Exception:
+            latency_display = "Exact latency unavailable"
+    else:
+        latency_display = "Workday date-only — exact seconds unavailable"
 
-    missing_note = ""
+    # Why it matches → up to 2 concise bullets split on sentence boundaries
+    why_sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", reason.strip()) if s.strip()]
+    why_bullets = why_sentences[:2]
+
+    # Gap line (only when there's a real gap worth showing)
+    gap_line = ""
     if missing:
-        missing_note = f"  Gap: {', '.join(missing[:2])}"
+        gap_line = f"Gap: {missing[0]}"
+    elif auth_flag == "sponsorship_needed":
+        gap_line = "Gap: Work authorisation — sponsorship likely required"
+    elif auth_flag == "check_required":
+        gap_line = "Gap: Work authorisation — verify eligibility before applying"
 
+    # Build message
     lines = [
-        f"{header} | {score_label}",
-        f"  {job.get('company','')} | {job.get('title','')} | {job.get('location','')}",
-        f"  Posted {posted_str} | Detected {detected_str}",
-        f"  Why: {why}",
+        header,
+        "",
+        f"Company:  {job.get('company', '')}",
+        f"Role:     {job.get('title', '')}",
+        f"Location: {job.get('location', '')}",
+        f"Detected: {detected_display}",
+        f"Posted:   {posted_display}",
+        f"Match:    {score_label}",
     ]
-    if auth_note:
-        lines.append(auth_note)
-    if missing_note:
-        lines.append(missing_note)
-    lines.append(f"  APPLY: {job.get('application_url','')}")
+    if role_cat:
+        lines.append(f"Category: {role_cat}")
+    lines.append(f"Latency:  {latency_display}")
+
+    lines.append("")
+    lines.append("Why it matches:")
+    for bullet in why_bullets:
+        lines.append(f"• {bullet}")
+
+    if gap_line:
+        lines.append(f"Gap: {gap_line.removeprefix('Gap: ')}")
+
+    lines.append("")
+    lines.append(f"▶️ APPLY: {job.get('application_url', '')}")
 
     return "\n".join(lines)
 
