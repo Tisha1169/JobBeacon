@@ -1,5 +1,7 @@
 """Minimal HTTP server so n8n can trigger JobBeacon via HTTP Request node."""
 import os
+from dotenv import load_dotenv
+load_dotenv()  # loads .env if present (local dev); in Docker, env vars come from compose
 from flask import Flask, jsonify
 import radar
 
