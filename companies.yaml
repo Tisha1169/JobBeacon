@@ -1,0 +1,16 @@
+# One entry per monitored source. Add new companies here as they're researched.
+# type: workday | oracle | avature | html (fallback)
+companies:
+  - name: "Deutsche Bank"
+    type: workday
+    tenant: db
+    site: DBWebsite
+    host: db.wd3.myworkdayjobs.com
+    search_text: ""   # empty = all jobs; narrow later if volume is too high
+
+  - name: "Barclays"
+    type: workday
+    tenant: barclays
+    site: External_Career_Site_Barclays
+    host: barclays.wd3.myworkdayjobs.com
+    search_text: ""

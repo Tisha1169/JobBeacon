@@ -1,0 +1,12 @@
+# Phase 1 hard filter: job title must contain at least one of these (case-insensitive).
+# This is the deterministic Stage 1 filter from the spec — cheap, no AI needed yet.
+title_keywords:
+  - software
+  - data
+  - analyst
+  - analytics
+  - quant
+  - risk
+  - developer
+  - engineer
+  - business analyst
