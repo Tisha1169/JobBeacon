@@ -1,6 +1,19 @@
-# One entry per monitored source. Adding a new Workday company requires ONLY
-# a new entry here — no code changes. See radar.py:WORKDAY_FETCHER.
+# JobBeacon company watchlist.
+# Adding a new company = add an entry here. No code changes required.
+#
+# TYPES:
+#   workday    — POST /wday/cxs/{tenant}/{site}/jobs  (same shape for all Workday tenants)
+#   greenhouse — GET  boards-api.greenhouse.io/v1/boards/{board}/jobs  (public, no auth)
+#   oracle_hcm — JPMorgan-style Oracle Cloud HCM REST endpoint
+#   avature    — Avature-powered career sites (Goldman Sachs, AmEx) — HTML polling fallback
+#   eightfold  — HSBC uses Eightfold AI
+#   html       — generic HTTP polling (fallback when no structured API exists)
+#
+# enabled: false  → skip without deleting the entry
+
 companies:
+
+  # ── WORKDAY ─────────────────────────────────────────────────────────────────
   - company: "Deutsche Bank"
     ats: workday
     enabled: true
@@ -9,7 +22,6 @@ companies:
       tenant: db
       site: DBWebsite
       host: db.wd3.myworkdayjobs.com
-      search_text: ""   # empty = all jobs; narrow later if volume is too high
 
   - company: "Barclays"
     ats: workday
@@ -19,4 +31,283 @@ companies:
       tenant: barclays
       site: External_Career_Site_Barclays
       host: barclays.wd3.myworkdayjobs.com
-      search_text: ""
+
+  - company: "Morgan Stanley"
+    ats: workday
+    enabled: true
+    priority: high
+    config:
+      tenant: ms
+      site: External
+      host: ms.wd5.myworkdayjobs.com
+
+  - company: "Citi"
+    ats: workday
+    enabled: true
+    priority: high
+    config:
+      tenant: citi
+      site: "2"
+      host: citi.wd5.myworkdayjobs.com
+
+  # ── GREENHOUSE ──────────────────────────────────────────────────────────────
+  # QUANT / HFT — HIGHEST PRIORITY
+  - company: "Jane Street"
+    ats: greenhouse
+    enabled: true
+    priority: urgent
+    config:
+      board: janestreet
+
+  - company: "Jump Trading"
+    ats: greenhouse
+    enabled: true
+    priority: urgent
+    config:
+      board: jumptrading
+
+  - company: "Optiver"
+    ats: greenhouse
+    enabled: true
+    priority: urgent
+    config:
+      board: optiverprivate
+
+  - company: "IMC Trading"
+    ats: greenhouse
+    enabled: true
+    priority: urgent
+    config:
+      board: imc
+
+  - company: "Akuna Capital"
+    ats: greenhouse
+    enabled: true
+    priority: urgent
+    config:
+      board: akunacapital
+
+  - company: "Flow Traders"
+    ats: greenhouse
+    enabled: true
+    priority: high
+    config:
+      board: flowtraders
+
+  - company: "Virtu Financial"
+    ats: greenhouse
+    enabled: true
+    priority: high
+    config:
+      board: virtu
+
+  - company: "WorldQuant"
+    ats: greenhouse
+    enabled: true
+    priority: urgent
+    config:
+      board: worldquant
+
+  - company: "AQR Capital"
+    ats: greenhouse
+    enabled: true
+    priority: high
+    config:
+      board: aqr
+
+  - company: "Squarepoint Capital"
+    ats: greenhouse
+    enabled: true
+    priority: high
+    config:
+      board: squarepointcapital
+
+  - company: "Maven Securities"
+    ats: greenhouse
+    enabled: true
+    priority: high
+    config:
+      board: maventrading
+
+  - company: "Five Rings"
+    ats: greenhouse
+    enabled: true
+    priority: urgent
+    config:
+      board: fiveringsllc
+
+  - company: "Point72"
+    ats: greenhouse
+    enabled: true
+    priority: high
+    config:
+      board: point72
+
+  - company: "Tower Research Capital"
+    ats: greenhouse
+    enabled: true
+    priority: high
+    config:
+      board: towerresearchcapital
+
+  # FINTECH / PAYMENTS
+  - company: "Stripe"
+    ats: greenhouse
+    enabled: true
+    priority: normal
+    config:
+      board: stripe
+
+  - company: "Wise"
+    ats: greenhouse
+    enabled: true
+    priority: normal
+    config:
+      board: wise
+
+  - company: "Adyen"
+    ats: greenhouse
+    enabled: true
+    priority: normal
+    config:
+      board: adyen
+
+  # INDIA FINTECH
+  - company: "PhonePe"
+    ats: greenhouse
+    enabled: true
+    priority: high
+    config:
+      board: phonepe
+
+  - company: "Groww"
+    ats: greenhouse
+    enabled: true
+    priority: high
+    config:
+      board: groww
+
+  # TECHNOLOGY
+  - company: "Databricks"
+    ats: greenhouse
+    enabled: true
+    priority: normal
+    config:
+      board: databricks
+
+  # ── ORACLE HCM ──────────────────────────────────────────────────────────────
+  - company: "JPMorgan Chase"
+    ats: oracle_hcm
+    enabled: false          # research needed — endpoint not yet confirmed
+    priority: high
+    config:
+      base_url: "https://jpmc.fa.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitions"
+
+  # ── PENDING RESEARCH ────────────────────────────────────────────────────────
+  # These companies need ATS endpoint verification before enabling.
+  # Set enabled: false until confirmed.
+
+  - company: "Goldman Sachs"
+    ats: html              # uses higher.gs.com — custom site, no structured API confirmed
+    enabled: false
+    priority: high
+    config:
+      url: "https://higher.gs.com/results?&page=1&sort=DATE"
+
+  - company: "American Express"
+    ats: html              # Avature-based careers.americanexpress.com
+    enabled: false
+    priority: normal
+    config:
+      url: "https://careers.americanexpress.com/en/sites/CX_1/jobs"
+
+  - company: "HSBC"
+    ats: eightfold         # confirmed at hsbc.eightfold.ai
+    enabled: false
+    priority: normal
+    config:
+      url: "https://hsbc.eightfold.ai/careers"
+
+  - company: "UBS"
+    ats: html
+    enabled: false
+    priority: normal
+    config:
+      url: "https://www.ubs.com/global/en/careers.html"
+
+  - company: "BlackRock"
+    ats: html
+    enabled: false
+    priority: high
+    config:
+      url: "https://careers.blackrock.com"
+
+  - company: "Citadel / Citadel Securities"
+    ats: html              # not confirmed on Greenhouse yet
+    enabled: false
+    priority: urgent
+    config:
+      url: "https://www.citadelsecurities.com/careers/open-opportunities/"
+
+  - company: "D.E. Shaw"
+    ats: html
+    enabled: false
+    priority: urgent
+    config:
+      url: "https://www.deshaw.com/careers/open-positions"
+
+  - company: "Two Sigma"
+    ats: html
+    enabled: false
+    priority: urgent
+    config:
+      url: "https://www.twosigma.com/careers/open-positions/"
+
+  - company: "Hudson River Trading"
+    ats: html
+    enabled: false
+    priority: urgent
+    config:
+      url: "https://www.hudsonrivertrading.com/careers/"
+
+  - company: "G-Research"
+    ats: html
+    enabled: false
+    priority: high
+    config:
+      url: "https://www.gresearch.com/careers/"
+
+  - company: "SIG Susquehanna"
+    ats: html
+    enabled: false
+    priority: high
+    config:
+      url: "https://sig.com/careers/"
+
+  - company: "DRW"
+    ats: html
+    enabled: false
+    priority: high
+    config:
+      url: "https://drw.com/work-at-drw/open-positions/"
+
+  - company: "Millennium Management"
+    ats: html
+    enabled: false
+    priority: high
+    config:
+      url: "https://www.mlp.com/careers/"
+
+  - company: "QRT"
+    ats: html
+    enabled: false
+    priority: high
+    config:
+      url: "https://www.qube-rt.com/careers/"
+
+  - company: "Graviton Research"
+    ats: html
+    enabled: false
+    priority: high
+    config:
+      url: "https://gravitonresearchcapital.com/careers"

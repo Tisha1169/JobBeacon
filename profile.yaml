@@ -1,0 +1,265 @@
+# Tisha's candidate profile — edit this file to update matching criteria.
+# The AI matcher reads this file on every run. No code changes needed.
+
+candidate:
+  name: "Tisha Dubey"
+  education:
+    degree: "B.Tech"
+    field: "Computer Science / related engineering"
+    status: "graduate"       # graduate | final-year | student
+  graduation_year: 2025      # update when known
+  experience_years: 0        # 0 = fresh grad / new grad
+
+  skills:
+    primary:
+      - Python
+      - SQL
+      - Machine Learning
+      - Data Analysis
+      - Statistics
+      - Data Visualization
+      - Pandas / NumPy
+      - Scikit-learn
+    secondary:
+      - Java
+      - C++
+      - R
+      - Excel / Power BI / Tableau
+      - Git
+      - Linux / Bash
+      - REST APIs
+      - Cloud (AWS / GCP / Azure basics)
+    domain:
+      - Quantitative Finance basics
+      - Financial Markets awareness
+      - Algorithms / Data Structures
+
+  work_authorization:
+    india: true
+    singapore: "check_required"      # likely eligible, verify offer terms
+    hong_kong: "check_required"
+    uk: "check_required"
+    usa: "sponsorship_needed"        # would need H1B — flag but don't reject
+    eu: "check_required"
+    australia: "check_required"
+
+# ─── ROLE MATCHING ────────────────────────────────────────────────────────────
+# Priority 0 = highest interest. Lower number = send alert even at lower score.
+
+roles:
+  - priority: 0
+    family: "Software Engineering"
+    match_patterns:
+      - software engineer
+      - software developer
+      - backend engineer
+      - backend developer
+      - full stack
+      - fullstack
+      - platform engineer
+      - cloud engineer
+      - devops engineer
+      - site reliability
+      - sre
+      - application engineer
+      - systems engineer
+      - infrastructure engineer
+
+  - priority: 0
+    family: "Data Engineering"
+    match_patterns:
+      - data engineer
+      - data pipeline
+      - etl engineer
+      - analytics engineer
+
+  - priority: 0
+    family: "Data Science / ML"
+    match_patterns:
+      - data scientist
+      - ml engineer
+      - machine learning engineer
+      - ai engineer
+      - ai/ml
+      - research scientist
+      - applied scientist
+      - nlp engineer
+
+  - priority: 0
+    family: "Quant / Trading"
+    match_patterns:
+      - quantitative researcher
+      - quantitative analyst
+      - quant researcher
+      - quant analyst
+      - quant developer
+      - quant trader
+      - quant engineer
+      - quantitative developer
+      - quantitative trader
+      - algorithmic trader
+      - systematic trader
+      - trading analyst
+      - trading engineer
+      - research engineer
+      - risk quant
+      - model risk
+      - model validation
+      - strats
+
+  - priority: 1
+    family: "Data / BI"
+    match_patterns:
+      - data analyst
+      - analytics engineer
+      - bi analyst
+      - business intelligence
+      - product analyst
+      - decision scientist
+      - operations analyst
+      - reporting analyst
+      - insights analyst
+
+  - priority: 1
+    family: "Finance / Risk"
+    match_patterns:
+      - financial analyst
+      - investment analyst
+      - risk analyst
+      - credit risk
+      - market risk
+      - operational risk
+      - regulatory analytics
+      - financial data analyst
+      - treasury analyst
+      - markets analyst
+
+  - priority: 1
+    family: "Technology Analyst"
+    match_patterns:
+      - technology analyst
+      - tech analyst
+      - technology associate
+      - technology risk
+      - digital analyst
+      - automation engineer
+      - technology consultant
+      - associate engineer       # common in banks for new grads
+
+  - priority: 1
+    family: "Business Analyst"
+    match_patterns:
+      - business analyst
+      - business systems analyst
+      - technical business analyst
+      - system analyst
+      - process analyst
+
+  - priority: 2
+    family: "Consulting / Strategy"
+    match_patterns:
+      - strategy analyst
+      - management consultant
+      - consultant
+      - consulting analyst
+      - consulting
+      - strategy and operations
+      - supply chain analyst
+      - operations research
+      - digital transformation
+
+# ─── DISQUALIFYING PATTERNS ───────────────────────────────────────────────────
+# If title or description contains ANY of these, score = 0 (skip alert).
+# These are hard excludes — not softened by AI.
+hard_exclude_title:
+  - vice president
+  - senior vice president
+  - managing director
+  - executive director
+  - director
+  - head of
+  - chief
+  - principal        # principal engineer is too senior
+  - staff engineer   # typically 7+ yrs
+  - avp              # assistant vice president — still senior in most banks
+  - vp               # avoid VP-level roles
+  - " vp "
+  - "(vp)"
+
+# Some roles are undesirable regardless of company:
+hard_exclude_role_type:
+  - sales
+  - relationship manager
+  - branch manager
+  - teller
+  - banker
+  - wealth advisor
+  - personal banker
+  - mortgage
+  - insurance agent
+  - compliance officer   # not analyst level
+  - lawyer
+  - attorney
+  - legal counsel
+  - recruiter
+  - talent acquisition
+  - hr business partner
+  - facilities
+
+# ─── LOCATIONS ────────────────────────────────────────────────────────────────
+target_locations:
+  india:
+    tier_1:                       # strongly preferred
+      - bengaluru
+      - bangalore
+      - mumbai
+      - gurugram
+      - gurgaon
+      - hyderabad
+      - pune
+      - delhi
+      - ncr
+      - noida
+    tier_2:
+      - chennai
+      - gift city
+      - gandhinagar
+      - ahmedabad
+      - kolkata
+
+  international:                  # interesting, flag work-auth uncertainty
+    - singapore
+    - hong kong
+    - london
+    - uk
+    - new york
+    - new york city
+    - nyc
+    - chicago
+    - boston
+    - san francisco
+    - sf
+    - bay area
+    - seattle
+    - amsterdam
+    - netherlands
+    - frankfurt
+    - zurich
+    - paris
+    - dublin
+    - sydney
+    - melbourne
+
+# ─── EXPERIENCE CONSTRAINTS ───────────────────────────────────────────────────
+experience:
+  years_of_experience: 0
+  acceptable_min_required: 3        # if job requires >3 yrs experience, soft-penalise
+  hard_reject_above_years: 7        # never alert if job explicitly requires 7+ yrs
+
+# ─── SCORE THRESHOLDS ─────────────────────────────────────────────────────────
+# Configurable. Adjust without touching Python.
+thresholds:
+  urgent: 88       # 88-100 → 🔥 URGENT
+  high: 75         # 75-87  → ⭐ HIGH
+  review: 60       # 60-74  → 👀 REVIEW
+  ignore: 0        # <60    → silently drop

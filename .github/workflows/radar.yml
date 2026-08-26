@@ -1,29 +1,26 @@
 name: JobBeacon Radar
 
 on:
-  # Offset from the hour/half-hour: GitHub documents extra scheduling delay
-  # right at those marks under high platform load. 10-min interval chosen to
-  # fit within the GitHub Free private-repo minute allowance -- see README
-  # "Cost" section for the math. Bump to */5 only after confirming your
-  # account's actual Actions minute budget can absorb it.
   schedule:
+    # Offset from hour/half-hour to avoid GitHub's peak scheduling delays.
+    # 10-minute interval fits comfortably within GitHub Free private-repo budget.
     - cron: "4,14,24,34,44,54 * * * *"
   workflow_dispatch: {}
 
-# Ensures a slow run is never joined by an overlapping one: if run N is still
-# in_progress when run N+1's schedule fires, N+1 queues behind it instead of
-# running concurrently against the same dedup state file.
+# Prevents overlapping runs: if one is still running when the next fires, the
+# next queues instead of running concurrently against the same state file.
 concurrency:
   group: jobbeacon-radar
   cancel-in-progress: false
 
 permissions:
-  contents: write   # required only to commit back seen_jobs.json / health.json / run_log.json
+  contents: write   # needed to commit back seen_jobs.json / health.json / run_log.json
 
 jobs:
   scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
+
     steps:
       - uses: actions/checkout@v4
 
@@ -33,22 +30,24 @@ jobs:
           cache: "pip"
           cache-dependency-path: requirements.txt
 
-      - run: pip install -q -r requirements.txt
+      - name: Install dependencies
+        run: pip install -q -r requirements.txt
 
       - name: Run radar
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_CHAT_ID:   ${{ secrets.TELEGRAM_CHAT_ID }}
+          GEMINI_API_KEY:     ${{ secrets.GEMINI_API_KEY }}
         run: python3 radar.py
 
-      - name: Commit updated state (only if it changed)
+      - name: Commit state (only when changed)
         run: |
-          git config user.name "jobbeacon-bot"
+          git config user.name  "jobbeacon-bot"
           git config user.email "jobbeacon-bot@users.noreply.github.com"
-          git add seen_jobs.json health.json run_log.json
+          git add seen_jobs.json health.json run_log.json ai_failures.json || true
           if git diff --staged --quiet; then
-            echo "No state changes, skipping commit."
+            echo "No state changes — skipping commit."
           else
-            git commit -m "Update radar state [skip ci]"
+            git commit -m "chore: update radar state [skip ci]"
             git push
           fi
