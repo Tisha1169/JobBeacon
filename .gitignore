@@ -1,3 +1,9 @@
 .venv/
 __pycache__/
 *.pyc
+.env
+jobbeacon.db
+seen_jobs.json
+health.json
+run_log.json
+ai_failures.json

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """JobBeacon Phase 2: multi-source radar with Gemini AI matching.
 
-Sources (enabled=true):
+Sources (enabled=true in companies.yaml):
   Workday    — Deutsche Bank, Barclays, Morgan Stanley, Citi
   Greenhouse — Jane Street, Jump Trading, Optiver, IMC, Akuna, Flow Traders,
                Virtu, WorldQuant, AQR, Squarepoint, Maven, Five Rings,
@@ -9,11 +9,10 @@ Sources (enabled=true):
                Groww, Databricks
 
 Pipeline per job:
-  fetch → dedup → freshness gate → Stage-1 hard filter → Gemini AI → alert
+  fetch → dedup (SQLite) → freshness gate → Stage-1 filter → Gemini AI → alert
 """
 import datetime
 import hashlib
-import json
 import os
 import re
 import sys
@@ -23,31 +22,25 @@ from pathlib import Path
 import requests
 import yaml
 
+import db
 from matcher import should_alert
-import state as gcs
 
 ROOT = Path(__file__).parent
 COMPANIES_FILE = ROOT / "companies.yaml"
-
-STATE_KEY    = "seen_jobs.json"
-HEALTH_KEY   = "health.json"
-RUN_LOG_KEY  = "run_log.json"
-AI_FAIL_KEY  = "ai_failures.json"
 
 MAX_RUN_LOG_ENTRIES    = 500
 FAILURE_COOLDOWN_SECS  = 3600      # 1 h between health-warning re-sends per company
 FAILURE_THRESHOLD      = 2         # consecutive failures before warning
 MAX_ENRICH_PER_RUN     = 60        # Workday detail calls per run
 
-# Freshness gates — only alert on recently posted jobs
-FRESHNESS_HOURS_GREENHOUSE = 12    # Greenhouse: alert only if posted ≤12 h ago
-FRESHNESS_DAYS_WORKDAY     = 1     # Workday date-only: today only (no yesterday)
+FRESHNESS_HOURS_GREENHOUSE = 12
+FRESHNESS_DAYS_WORKDAY     = 1
 
 TELEGRAM_TOKEN   = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
 
 
-# ── Utilities ─────────────────────────────────────────────────────────────────
+# ── Utilities ──────────────────────────────────────────────────────────────────
 
 def now_iso():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
@@ -58,12 +51,6 @@ def now_epoch():
 def load_yaml(path):
     with open(path) as f:
         return yaml.safe_load(f)
-
-def load_json(key, default):
-    return gcs.load(key, default)
-
-def save_json(key, data):
-    gcs.save(key, data)
 
 def strip_html(html):
     text = re.sub(r"<[^>]+>", " ", html or "")
@@ -114,18 +101,12 @@ def normalize(job):
     return job
 
 
-# ── Freshness gate ────────────────────────────────────────────────────────────
+# ── Freshness gate ─────────────────────────────────────────────────────────────
 
 def is_fresh(job):
-    """True only if job was posted within the configured freshness window.
-
-    Greenhouse — exact seconds (created_at ISO timestamp). Gate = 6 h.
-    Workday    — ISO date only (posted_date) or relative string. Gate = 2 days.
-    No date    — allow through (will be gated again after Workday enrichment).
-    """
+    """True only if job was posted within the configured freshness window."""
     now = datetime.datetime.now(datetime.timezone.utc)
 
-    # Greenhouse: exact timestamp
     raw = job.get("created_at", "")
     if raw:
         try:
@@ -134,33 +115,29 @@ def is_fresh(job):
         except ValueError:
             pass
 
-    # Workday: real ISO date from detail enrichment
     pd = job.get("posted_date", "")
     if pd and len(pd) >= 10:
         try:
             age_days = (now.date() - datetime.date.fromisoformat(pd[:10])).days
-            return age_days < FRESHNESS_DAYS_WORKDAY   # strict: today only when DAYS=1
+            return age_days < FRESHNESS_DAYS_WORKDAY
         except ValueError:
             pass
 
-    # Workday: relative string from list endpoint (before enrichment)
     rel = (job.get("posted_date_relative") or "").lower()
     if rel:
         if any(x in rel for x in ["today", "just now", "1 minute", "2 minute",
                                    "3 minute", "4 minute", "5 minute"]):
             return True
-        # "yesterday", "1 day ago", "2 days ago", "weeks ago", "months ago" → all stale
         if any(x in rel for x in ["yesterday", "day", "week", "month"]):
             return False
 
-    return True   # no date signal → allow through
+    return True
 
 
-# ── Workday radar ─────────────────────────────────────────────────────────────
+# ── Workday radar ──────────────────────────────────────────────────────────────
 
 class WorkdayRadar:
-    """Generic for any Workday tenant. Confirmed: DB, Barclays, Morgan Stanley, Citi."""
-    MAX_PAGES = 10   # ~200 most-recent postings
+    MAX_PAGES = 10
 
     def __init__(self, company, cfg):
         self.company = company
@@ -190,10 +167,7 @@ class WorkdayRadar:
                     "location": p.get("locationsText", ""),
                     "posted_date_relative": p.get("postedOn", ""),
                     "_external_path": p.get("externalPath", ""),
-                    # Correct URL format: host / site / job / ...
-                    "application_url": (
-                        f"https://{self.host}/{self.site}{p.get('externalPath','')}"
-                    ),
+                    "application_url": f"https://{self.host}/{self.site}{p.get('externalPath','')}",
                     "source": "workday_api",
                 })
             offset += 20
@@ -202,7 +176,6 @@ class WorkdayRadar:
         return jobs
 
     def enrich(self, job):
-        """Fetch detail for description + real posting date (date only, no time)."""
         url = (
             f"https://{self.host}/wday/cxs/{self.tenant}/{self.site}"
             f"{job['_external_path']}"
@@ -212,16 +185,15 @@ class WorkdayRadar:
         except requests.RequestException as e:
             print(f"WARN enrich {self.company} {job['job_id']}: {e}", file=sys.stderr)
             return job
-        job["description"]    = strip_html(info.get("jobDescription", ""))[:3000]
+        job["description"]     = strip_html(info.get("jobDescription", ""))[:3000]
         job["employment_type"] = info.get("timeType", "")
-        job["posted_date"]     = info.get("startDate", "")   # ISO date, no time-of-day
+        job["posted_date"]     = info.get("startDate", "")
         return job
 
 
-# ── Greenhouse radar ──────────────────────────────────────────────────────────
+# ── Greenhouse radar ───────────────────────────────────────────────────────────
 
 class GreenhouseRadar:
-    """Public Greenhouse Boards API — no auth. created_at timestamp gives exact latency."""
     BASE = "https://boards-api.greenhouse.io/v1/boards"
 
     def __init__(self, company, cfg):
@@ -252,10 +224,8 @@ class GreenhouseRadar:
         return jobs
 
     def enrich(self, job):
-        return job   # Greenhouse already returns full content in list call
+        return job
 
-
-# ── Registry ──────────────────────────────────────────────────────────────────
 
 ATS_RADARS = {
     "workday":    WorkdayRadar,
@@ -263,12 +233,11 @@ ATS_RADARS = {
 }
 
 
-# ── Telegram ──────────────────────────────────────────────────────────────────
+# ── Telegram ───────────────────────────────────────────────────────────────────
 
 def send_telegram(text):
-    """Send message. Returns True on delivery. Never logs token value."""
     if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
-        print(f"[DRY RUN]\n{text}\n")
+        print(f"[DRY RUN — no Telegram creds]\n{text}\n")
         return False
     url = "https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/sendMessage"
     for attempt in range(3):
@@ -287,152 +256,126 @@ def send_telegram(text):
     return False
 
 
+def _age_str(ts_iso: str) -> str:
+    """Return human-readable age like '8 min ago' from an ISO timestamp."""
+    try:
+        dt = datetime.datetime.fromisoformat(ts_iso.replace("Z", "+00:00"))
+        secs = int((datetime.datetime.now(datetime.timezone.utc) - dt).total_seconds())
+        if secs < 60:
+            return f"{secs}s ago"
+        if secs < 3600:
+            return f"{secs // 60} min ago"
+        return f"{secs // 3600}h {(secs % 3600) // 60}m ago"
+    except Exception:
+        return ts_iso[:10] if ts_iso else "unknown"
+
+
 def format_alert(job, match, detected_at):
     priority  = match.get("priority", "MATCH")
     score     = match.get("score", "?")
     stage     = match.get("stage", 1)
     reason    = match.get("reason", "")
     missing   = match.get("missing_requirements") or []
-    role_cat  = match.get("role_category", "")
     auth_flag = match.get("work_auth_flag", "none")
 
-    # Header
     if priority == "URGENT":
-        header = "🔥🔥 URGENT — APPLY NOW"
+        header = "🔥🔥 JOBBEACON — URGENT MATCH"
     elif priority == "HIGH":
-        header = "🔥 NEW JOB — HIGH MATCH"
+        header = "🔥 JOBBEACON — HIGH MATCH"
     else:
-        header = "👀 NEW JOB — REVIEW"
+        header = "👀 JOBBEACON — REVIEW"
 
-    # Match line
-    if stage == 2:
-        match_line = f"Match: {score}/100 (Gemini AI)"
-    else:
-        match_line = f"Match: {score}/100 (keyword filter — AI unavailable)"
+    score_label = f"{score}/100 (Gemini AI)" if stage == 2 else f"{score}/100 (keyword filter)"
 
-    # Latency line
-    latency_line = ""
-    if job.get("created_at"):
-        try:
-            created  = datetime.datetime.fromisoformat(job["created_at"].replace("Z", "+00:00"))
-            detected = datetime.datetime.fromisoformat(detected_at)
-            lag_secs = int((detected - created).total_seconds())
-            lag_str  = f"{lag_secs}s" if lag_secs < 3600 else f"{lag_secs//3600}h {(lag_secs%3600)//60}m"
-            latency_line = f"Latency: {lag_str} from posting to detection"
-        except Exception:
-            pass
-    elif job.get("posted_date"):
-        latency_line = "Latency: Workday date-only — exact seconds unavailable"
+    posted_raw = job.get("created_at") or job.get("posted_date") or ""
+    posted_str = _age_str(posted_raw) if posted_raw else (job.get("posted_date_relative") or "unknown")
+    detected_str = _age_str(detected_at)
 
-    # Work-auth note
+    # Reason → 2 concise bullets
+    why_parts = [s.strip() for s in re.split(r"[.\n]", reason) if s.strip()][:2]
+    why = " | ".join(why_parts) if why_parts else reason[:120]
+
     auth_note = ""
     if auth_flag == "sponsorship_needed":
-        auth_note = "⚠️ Work auth: sponsorship likely required — verify"
+        auth_note = "  ⚠️ Verify work auth"
     elif auth_flag == "check_required":
-        auth_note = "🔎 Work auth: verify eligibility before applying"
+        auth_note = "  🔎 Check visa eligibility"
 
-    # Build "Why it matches" bullets from reason
-    why_lines = ""
-    if reason:
-        bullets = [s.strip() for s in reason.replace(".", ".\n").split("\n") if s.strip()][:3]
-        why_lines = "Why it matches:\n" + "\n".join(f"• {b}" for b in bullets)
-
-    missing_lines = ""
+    missing_note = ""
     if missing:
-        missing_lines = "Missing requirements:\n" + "\n".join(f"• {m}" for m in missing[:3])
+        missing_note = f"  Gap: {', '.join(missing[:2])}"
 
-    parts = [
-        header,
-        f"Company:  {job['company']}",
-        f"Role:     {job['title']}",
-        f"Location: {job['location']}",
-        f"Detected: {detected_at[:19].replace('T',' ')} UTC",
-        f"Posted:   {job.get('posted_date') or job.get('posted_date_relative','?')}",
-        match_line,
+    lines = [
+        f"{header} | {score_label}",
+        f"  {job.get('company','')} | {job.get('title','')} | {job.get('location','')}",
+        f"  Posted {posted_str} | Detected {detected_str}",
+        f"  Why: {why}",
     ]
-    if role_cat:
-        parts.append(f"Category: {role_cat}")
-    if latency_line:
-        parts.append(latency_line)
-    if why_lines:
-        parts.append("")
-        parts.append(why_lines)
-    if missing_lines:
-        parts.append("")
-        parts.append(missing_lines)
     if auth_note:
-        parts.append("")
-        parts.append(auth_note)
-    parts.append("")
-    parts.append(f"▶ APPLY: {job['application_url']}")
+        lines.append(auth_note)
+    if missing_note:
+        lines.append(missing_note)
+    lines.append(f"  APPLY: {job.get('application_url','')}")
 
-    return "\n".join(parts)
+    return "\n".join(lines)
 
 
 def format_health_warning(company, last_ok, error):
     return (
-        f"⚠️ JOBBEACON WARNING\n"
+        f"⚠️ JOBBEACON — fetch failure\n"
         f"Company: {company}\n"
         f"Last OK: {last_ok or 'never'}\n"
         f"Error: {error}\n"
-        f"Action: ATS endpoint may have changed — check manually."
+        f"Check ATS endpoint."
     )
 
 
-# ── Health tracking ───────────────────────────────────────────────────────────
+# ── Health tracking ────────────────────────────────────────────────────────────
 
-def update_health(health, company, success, error_msg=None):
-    e = health.setdefault(company, {
-        "last_success": None, "last_error": None,
-        "consecutive_failures": 0, "last_warning_sent": None,
-    })
+def update_health(company, success, error_msg=None):
+    e = db.get_health(company)
     if success:
         e["last_success"] = now_iso()
         e["consecutive_failures"] = 0
         e["last_error"] = None
+        db.set_health(company, e)
         return
     e["last_error"] = (error_msg or "")[:400]
     e["consecutive_failures"] = e.get("consecutive_failures", 0) + 1
     if e["consecutive_failures"] < FAILURE_THRESHOLD:
+        db.set_health(company, e)
         return
     last_warned = e.get("last_warning_sent")
     if last_warned:
         elapsed = now_epoch() - datetime.datetime.fromisoformat(last_warned).timestamp()
         if elapsed < FAILURE_COOLDOWN_SECS:
+            db.set_health(company, e)
             return
     sent = send_telegram(format_health_warning(company, e["last_success"], e["last_error"]))
     if sent:
         e["last_warning_sent"] = now_iso()
+    db.set_health(company, e)
 
 
-def append_run_log(run_log, entry):
-    run_log.append(entry)
-    if len(run_log) > MAX_RUN_LOG_ENTRIES:
-        del run_log[:len(run_log) - MAX_RUN_LOG_ENTRIES]
+# ── Main ───────────────────────────────────────────────────────────────────────
 
-
-# ── Main ──────────────────────────────────────────────────────────────────────
-
-def main():
+def main() -> dict:
+    """Run one full radar sweep. Returns a summary dict."""
+    db.init()
     run_start_epoch = now_epoch()
     run_start_iso   = now_iso()
 
-    companies   = load_yaml(COMPANIES_FILE)["companies"]
-    state       = load_json(STATE_KEY, {})
-    health      = load_json(HEALTH_KEY, {})
-    run_log     = load_json(RUN_LOG_KEY, [])
-    ai_failures = load_json(AI_FAIL_KEY, [])
-
-    new_alerts   = 0
-    enrich_used  = 0
-    per_company  = {}
-    using_ai     = bool(os.environ.get("GEMINI_API_KEY"))
+    companies  = load_yaml(COMPANIES_FILE)["companies"]
+    new_alerts = 0
+    enrich_used = 0
+    per_company: dict = {}
+    using_ai = bool(os.environ.get("GEMINI_API_KEY"))
 
     for entry in companies:
         if not entry.get("enabled", True):
             continue
-        company  = entry["company"]
-        ats      = entry["ats"]
+        company   = entry["company"]
+        ats       = entry["ats"]
         radar_cls = ATS_RADARS.get(ats)
         if not radar_cls:
             print(f"SKIP {company}: no radar for '{ats}'", file=sys.stderr)
@@ -442,10 +385,12 @@ def main():
         t0 = now_epoch()
         try:
             jobs = radar.list_jobs()
-            update_health(health, company, success=True)
+            update_health(company, success=True)
         except requests.RequestException as e:
             print(f"ERROR {company}: {e}", file=sys.stderr)
-            update_health(health, company, success=False, error_msg=str(e))
+            update_health(company, success=False, error_msg=str(e))
+            per_company[company] = {"fetch_seconds": round(now_epoch()-t0,2),
+                                    "jobs_fetched": 0, "new_alerts": 0, "error": str(e)[:80]}
             continue
 
         fetched = len(jobs)
@@ -455,70 +400,55 @@ def main():
             job = normalize(job)
 
             # 1. Dedup
-            if job["uid"] in state:
+            if db.is_seen(job["uid"]):
                 continue
 
-            # 2. Freshness gate (pre-enrichment — uses relative string for Workday)
+            # 2. Freshness gate
             if not is_fresh(job):
-                state[job["uid"]] = {"seen_at": run_start_iso, "alerted": False,
-                                     "reason": "stale"}
+                db.record_job(job, run_start_iso, alerted_at=None,
+                              match={"priority": "IGNORE", "reason": "stale"})
                 continue
 
-            # 3. Stage-1 hard filter (before Workday enrichment — saves HTTP calls)
+            # 3. Stage-1 hard filter
             alert_bool, match = should_alert(job)
             if not alert_bool:
-                state[job["uid"]] = {"seen_at": run_start_iso, "alerted": False,
-                                     "reason": match.get("reason", "")}
+                db.record_job(job, run_start_iso, alerted_at=None, match=match)
                 continue
 
-            # 4. Enrich with full description (Workday only; Greenhouse has it already)
+            # 4. Enrich Workday jobs to get real date + description
             if ats == "workday" and not job.get("description"):
                 if enrich_used < MAX_ENRICH_PER_RUN:
                     job = radar.enrich(job)
                     enrich_used += 1
-                    # Re-check freshness with real posted_date now available
                     if not is_fresh(job):
-                        state[job["uid"]] = {"seen_at": run_start_iso, "alerted": False,
-                                             "reason": "stale after enrichment"}
+                        db.record_job(job, run_start_iso, alerted_at=None,
+                                      match={"priority": "IGNORE", "reason": "stale after enrichment"})
                         continue
-                    # Re-run matcher with description
                     alert_bool, match = should_alert(job)
                     if not alert_bool:
-                        state[job["uid"]] = {"seen_at": run_start_iso, "alerted": False,
-                                             "reason": match.get("reason", "")}
+                        db.record_job(job, run_start_iso, alerted_at=None, match=match)
                         continue
                 else:
-                    print(f"NOTE: enrich cap hit; alerting {job['uid']} description-free", file=sys.stderr)
+                    print(f"NOTE: enrich cap hit; alerting {job['uid']} description-free",
+                          file=sys.stderr)
 
-            # 5. Alert if score >= REVIEW threshold (>=70 by default)
+            # 5. Alert
             detected_at = now_iso()
             priority = match.get("priority", "REVIEW")
 
-            # Only Telegram for HIGH or URGENT; store REVIEW silently
             if priority in ("URGENT", "HIGH"):
                 sent = send_telegram(format_alert(job, match, detected_at))
             else:
                 sent = False
-                print(f"REVIEW (score {match.get('score','?')}) {job['title']} @ {company} — stored, not alerted")
+                print(f"REVIEW (score {match.get('score','?')}) "
+                      f"{job['title']} @ {company} — saved, not alerted")
 
-            # Track AI failures for later review
             if match.get("stage") == 2 and match.get("score") is None:
-                ai_failures.append({
-                    "uid": job["uid"], "company": company, "title": job.get("title"),
-                    "failed_at": run_start_iso,
-                })
+                db.append_ai_failure(job["uid"], company, job.get("title",""), run_start_iso)
 
-            state[job["uid"]] = {
-                "seen_at":      run_start_iso,
-                "detected_at":  detected_at,
-                "alerted":      sent,
-                "priority":     priority,
-                "score":        match.get("score"),
-                "stage":        match.get("stage"),
-                "posted_date":  job.get("posted_date", ""),
-                "ai_started_at":  match.get("ai_started_at"),
-                "ai_completed_at": match.get("ai_completed_at"),
-            }
+            db.record_job(job, run_start_iso,
+                          alerted_at=detected_at if sent else None,
+                          match=match)
             if sent:
                 new_alerts   += 1
                 alerted_this += 1
@@ -529,33 +459,33 @@ def main():
             "new_alerts":    alerted_this,
         }
 
-    # Trim AI failure log
-    if len(ai_failures) > 200:
-        ai_failures = ai_failures[-200:]
-
-    save_json(STATE_KEY, state)
-    save_json(HEALTH_KEY, health)
-    save_json(AI_FAIL_KEY, ai_failures)
-
     run_end = now_epoch()
-    append_run_log(run_log, {
-        "run_started_at":     run_start_iso,
-        "run_duration_secs":  round(run_end - run_start_epoch, 2),
-        "github_run_id":      os.environ.get("GITHUB_RUN_ID"),
-        "trigger":            os.environ.get("GITHUB_EVENT_NAME"),
-        "ai_active":          using_ai,
-        "enrich_calls_used":  enrich_used,
-        "per_company":        per_company,
-        "new_alerts":         new_alerts,
-        "total_tracked":      len(state),
+    total = db.total_tracked()
+    db.append_run_log({
+        "run_started_at":    run_start_iso,
+        "run_duration_secs": round(run_end - run_start_epoch, 2),
+        "trigger":           os.environ.get("GITHUB_EVENT_NAME", "http"),
+        "ai_active":         using_ai,
+        "enrich_calls_used": enrich_used,
+        "per_company":       per_company,
+        "new_alerts":        new_alerts,
+        "total_tracked":     total,
     })
-    save_json(RUN_LOG_KEY, run_log)
 
+    summary = {
+        "alerts":    new_alerts,
+        "tracked":   total,
+        "enrich":    enrich_used,
+        "ai":        "gemini" if using_ai else "stage1_only",
+        "duration":  round(run_end - run_start_epoch, 1),
+        "companies": len(per_company),
+    }
     print(
-        f"Done. alerts={new_alerts} | tracked={len(state)} | "
+        f"Done. alerts={new_alerts} | tracked={total} | "
         f"enrich={enrich_used} | AI={'gemini' if using_ai else 'stage1_only'} | "
-        f"{round(run_end - run_start_epoch, 1)}s"
+        f"{summary['duration']}s"
     )
+    return summary
 
 
 if __name__ == "__main__":
