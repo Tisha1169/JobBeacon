@@ -1,20 +1,19 @@
 name: JobBeacon Radar
 
-on:
+"on":
   schedule:
-    # Offset from hour/half-hour to avoid GitHub's peak scheduling delays.
-    # 10-minute interval fits comfortably within GitHub Free private-repo budget.
+    # Offset from hour/half-hour to avoid GitHub peak scheduling delays.
+    # 10-min interval stays within GitHub Free private-repo minute budget.
     - cron: "4,14,24,34,44,54 * * * *"
   workflow_dispatch: {}
 
-# Prevents overlapping runs: if one is still running when the next fires, the
-# next queues instead of running concurrently against the same state file.
+# Prevents overlapping runs against the same state file.
 concurrency:
   group: jobbeacon-radar
   cancel-in-progress: false
 
 permissions:
-  contents: write   # needed to commit back seen_jobs.json / health.json / run_log.json
+  contents: write   # required to commit back state files
 
 jobs:
   scan:
