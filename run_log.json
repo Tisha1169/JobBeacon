@@ -1,0 +1,38 @@
+[
+  {
+    "github_run_id": null,
+    "new_alerts": 0,
+    "per_company": {
+      "Barclays": {
+        "fetch_seconds": 9.18,
+        "jobs_seen": 200
+      },
+      "Deutsche Bank": {
+        "fetch_seconds": 2.49,
+        "jobs_seen": 40
+      }
+    },
+    "run_duration_seconds": 11.68,
+    "run_started_at": "2026-08-26T05:08:38.963833+00:00",
+    "total_jobs_tracked": 241,
+    "trigger": null
+  },
+  {
+    "github_run_id": null,
+    "new_alerts": 0,
+    "per_company": {
+      "Barclays": {
+        "fetch_seconds": 8.12,
+        "jobs_seen": 200
+      },
+      "Deutsche Bank": {
+        "fetch_seconds": 3.05,
+        "jobs_seen": 40
+      }
+    },
+    "run_duration_seconds": 11.17,
+    "run_started_at": "2026-08-26T05:13:28.670143+00:00",
+    "total_jobs_tracked": 241,
+    "trigger": null
+  }
+]
