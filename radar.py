@@ -24,13 +24,15 @@ import requests
 import yaml
 
 from matcher import should_alert
+import state as gcs
 
 ROOT = Path(__file__).parent
-STATE_FILE   = ROOT / "seen_jobs.json"
-HEALTH_FILE  = ROOT / "health.json"
-RUN_LOG_FILE = ROOT / "run_log.json"
-AI_FAIL_FILE = ROOT / "ai_failures.json"   # jobs Gemini failed on — for review
 COMPANIES_FILE = ROOT / "companies.yaml"
+
+STATE_KEY    = "seen_jobs.json"
+HEALTH_KEY   = "health.json"
+RUN_LOG_KEY  = "run_log.json"
+AI_FAIL_KEY  = "ai_failures.json"
 
 MAX_RUN_LOG_ENTRIES    = 500
 FAILURE_COOLDOWN_SECS  = 3600      # 1 h between health-warning re-sends per company
@@ -57,16 +59,11 @@ def load_yaml(path):
     with open(path) as f:
         return yaml.safe_load(f)
 
-def load_json(path, default):
-    if path.exists():
-        try:
-            return json.loads(path.read_text())
-        except json.JSONDecodeError:
-            print(f"WARNING: {path} corrupt, resetting", file=sys.stderr)
-    return default
+def load_json(key, default):
+    return gcs.load(key, default)
 
-def save_json(path, data):
-    path.write_text(json.dumps(data, indent=2, sort_keys=True))
+def save_json(key, data):
+    gcs.save(key, data)
 
 def strip_html(html):
     text = re.sub(r"<[^>]+>", " ", html or "")
@@ -421,10 +418,10 @@ def main():
     run_start_iso   = now_iso()
 
     companies   = load_yaml(COMPANIES_FILE)["companies"]
-    state       = load_json(STATE_FILE, {})
-    health      = load_json(HEALTH_FILE, {})
-    run_log     = load_json(RUN_LOG_FILE, [])
-    ai_failures = load_json(AI_FAIL_FILE, [])
+    state       = load_json(STATE_KEY, {})
+    health      = load_json(HEALTH_KEY, {})
+    run_log     = load_json(RUN_LOG_KEY, [])
+    ai_failures = load_json(AI_FAIL_KEY, [])
 
     new_alerts   = 0
     enrich_used  = 0
@@ -536,9 +533,9 @@ def main():
     if len(ai_failures) > 200:
         ai_failures = ai_failures[-200:]
 
-    save_json(STATE_FILE, state)
-    save_json(HEALTH_FILE, health)
-    save_json(AI_FAIL_FILE, ai_failures)
+    save_json(STATE_KEY, state)
+    save_json(HEALTH_KEY, health)
+    save_json(AI_FAIL_KEY, ai_failures)
 
     run_end = now_epoch()
     append_run_log(run_log, {
@@ -552,7 +549,7 @@ def main():
         "new_alerts":         new_alerts,
         "total_tracked":      len(state),
     })
-    save_json(RUN_LOG_FILE, run_log)
+    save_json(RUN_LOG_KEY, run_log)
 
     print(
         f"Done. alerts={new_alerts} | tracked={len(state)} | "
